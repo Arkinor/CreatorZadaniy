@@ -12,7 +12,7 @@ from typing import Callable
 import win32service
 
 from .. import config_store, paths, scm, winapi
-from ..launcher import effective_working_dir
+from ..launcher import effective_log_path, effective_working_dir, expand_path
 from ..models import (
     ACCOUNT_LOCAL_SERVICE,
     ACCOUNT_NETWORK_SERVICE,
@@ -91,12 +91,11 @@ class MainWindow:
         }
         self._icon64 = theme.icon_photo(root, 64)
         self._icon32 = theme.icon_photo(root, 32)
-        self._icon96 = theme.icon_photo(root, 96)
 
         root.title(APP_NAME)
         root.configure(bg=theme.BG)
-        root.minsize(1180, 740)
-        root.geometry("1280x820")
+        root.minsize(1000, 580)
+        widgets.center_window(root, None, 1240, 780)
         root.iconphoto(True, self._icon64)
         try:
             root.wm_iconbitmap(default=None)
@@ -111,12 +110,6 @@ class MainWindow:
 
         self.root.after(80, lambda: self.refresh(deep=True))
         self._schedule_poll()
-        if not self.admin:
-            self.show_status(
-                "Ограниченный режим: для создания и изменения служб нужны права администратора.",
-                "error",
-            )
-
     # ------------------------------------------------------------------ layout
     def _build_menu(self) -> None:
         menubar = tk.Menu(self.root, tearoff=0)
@@ -154,55 +147,25 @@ class MainWindow:
         self.root.configure(menu=menubar)
 
     def _build_layout(self) -> None:
-        header = tk.Frame(self.root, bg=theme.CARD, height=78)
+        header = tk.Frame(self.root, bg=theme.CARD)
         header.pack(fill="x")
-        header.pack_propagate(False)
-        header_inner = tk.Frame(header, bg=theme.CARD)
-        header_inner.pack(fill="both", expand=True, padx=18, pady=(10, 8))
-
-        icon_label = tk.Label(header_inner, image=self._icon64, bg=theme.CARD)
-        icon_label.pack(side="left", padx=(0, 12))
-        title_block = tk.Frame(header_inner, bg=theme.CARD)
-        title_block.pack(side="left", fill="y")
+        inner = tk.Frame(header, bg=theme.CARD)
+        inner.pack(fill="x", padx=18, pady=10)
+        tk.Label(inner, image=self._icon32, bg=theme.CARD).pack(side="left")
         tk.Label(
-            title_block,
-            text=APP_NAME,
-            bg=theme.CARD,
-            fg=theme.TEXT,
-            font=(theme.FONT_FAMILY, 17, "bold"),
-            anchor="w",
-        ).pack(anchor="w", pady=(2, 0))
-        tk.Label(
-            title_block,
-            text="Создание и управление службами Windows",
-            bg=theme.CARD,
-            fg=theme.MUTED,
-            font=(theme.FONT_FAMILY, 9),
-            anchor="w",
-        ).pack(anchor="w")
-
-        right = tk.Frame(header_inner, bg=theme.CARD)
-        right.pack(side="right", fill="y")
-        badge_bg = theme.SUCCESS_BG if self.admin else theme.DANGER_BG
-        badge_fg = theme.SUCCESS if self.admin else theme.DANGER
-        self.admin_badge = tk.Label(
-            right,
-            text="Администратор" if self.admin else "Без прав администратора",
-            bg=badge_bg,
-            fg=badge_fg,
-            font=(theme.FONT_FAMILY, 9, "bold"),
-            padx=10,
-            pady=4,
-        )
-        self.admin_badge.pack(side="right", padx=(12, 0), pady=14)
+            inner, text="Службы", bg=theme.CARD, fg=theme.TEXT,
+            font=(theme.FONT_FAMILY, 15, "bold"),
+        ).pack(side="left", padx=10)
+        right = tk.Frame(inner, bg=theme.CARD)
+        right.pack(side="right")
         self.refresh_button = ttk.Button(
             right, text="Обновить", style="Secondary.TButton", command=lambda: self.refresh(deep=True)
         )
-        self.refresh_button.pack(side="right", padx=(8, 0), pady=9)
+        self.refresh_button.pack(side="right", padx=(8, 0))
         self.create_button = ttk.Button(
-            right, text="+  Создать службу", style="Accent.TButton", command=self.create_service
+            right, text="Создать службу", style="Accent.TButton", command=self.create_service
         )
-        self.create_button.pack(side="right", pady=9)
+        self.create_button.pack(side="right")
 
         if not self.admin:
             banner = tk.Frame(self.root, bg="#fff7ed")
@@ -232,8 +195,8 @@ class MainWindow:
 
         left_card = tk.Frame(body, bg=theme.CARD, highlightthickness=1, highlightbackground=theme.BORDER)
         right_card = tk.Frame(body, bg=theme.CARD, highlightthickness=1, highlightbackground=theme.BORDER)
-        body.add(left_card, minsize=520, width=575, stretch="never")
-        body.add(right_card, minsize=520, stretch="always")
+        body.add(left_card, minsize=420, width=500, stretch="never")
+        body.add(right_card, minsize=530, stretch="always")
 
         self._build_list(left_card)
         self._build_details(right_card)
@@ -247,26 +210,19 @@ class MainWindow:
         search_row.pack(fill="x", pady=(0, 10))
         self.search = widgets.SearchBox(
             search_row,
-            "Поиск службы…",
+            "Поиск по имени, пути или состоянию",
             self.search_var,
             width=30,
         )
         self.search.pack(side="left", fill="x", expand=True)
-        refresh_btn = ttk.Button(
-            search_row,
-            text="⟳",
-            style="Tool.TButton",
-            command=lambda: self.refresh(deep=True),
-        )
-        refresh_btn.pack(side="right", padx=(6, 0))
-        widgets.Tooltip(refresh_btn, "Обновить список (F5)")
+        self.search.entry.bind("<Escape>", self.search._clear)
 
         tree_frame = tk.Frame(inner, bg=theme.CARD)
         tree_frame.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(
             tree_frame,
             style="Services.Treeview",
-            columns=("display", "name", "state", "start"),
+            columns=("display", "name", "state"),
             show="tree headings",
             selectmode="browse",
         )
@@ -274,12 +230,10 @@ class MainWindow:
         self.tree.heading("display", text="Служба", anchor="w")
         self.tree.heading("name", text="Имя", anchor="w")
         self.tree.heading("state", text="Состояние", anchor="w")
-        self.tree.heading("start", text="Запуск", anchor="w")
         self.tree.column("#0", width=32, minwidth=32, stretch=False, anchor="center")
         self.tree.column("display", width=185, minwidth=120, stretch=True, anchor="w")
         self.tree.column("name", width=122, minwidth=100, stretch=False, anchor="w")
-        self.tree.column("state", width=108, minwidth=100, stretch=False, anchor="w")
-        self.tree.column("start", width=82, minwidth=70, stretch=False, anchor="w")
+        self.tree.column("state", width=126, minwidth=100, stretch=False, anchor="w")
         tree_scroll = ttk.Scrollbar(
             tree_frame, orient="vertical", command=self.tree.yview, style="Vertical.TScrollbar"
         )
@@ -325,7 +279,6 @@ class MainWindow:
     def _build_empty_state(self, parent: tk.Frame) -> None:
         center = tk.Frame(parent, bg=theme.CARD)
         center.place(relx=0.5, rely=0.45, anchor="center")
-        tk.Label(center, image=self._icon96, bg=theme.CARD).pack(pady=(0, 14))
         self.empty_title = tk.Label(
             center,
             text="Служба не выбрана",
@@ -336,10 +289,7 @@ class MainWindow:
         self.empty_title.pack()
         self.empty_text = tk.Label(
             center,
-            text=(
-                "Выберите службу в списке слева, чтобы увидеть её состояние,\n"
-                "запустить, остановить или изменить настройки."
-            ),
+            text="Выберите службу в списке слева.",
             bg=theme.CARD,
             fg=theme.MUTED,
             font=(theme.FONT_FAMILY, 10),
@@ -347,13 +297,9 @@ class MainWindow:
             wraplength=430,
         )
         self.empty_text.pack(pady=(8, 18))
-        self.empty_button = ttk.Button(
-            center,
-            text="+  Создать службу",
-            style="Accent.TButton",
-            command=self.create_service,
+        self.reset_search = ttk.Button(
+            center, text="Сбросить поиск", style="Secondary.TButton", command=self.search._clear
         )
-        self.empty_button.pack()
 
     def _build_detail_content(self, parent: tk.Frame) -> None:
         content = tk.Frame(parent, bg=theme.CARD)
@@ -428,7 +374,7 @@ class MainWindow:
         actions = tk.Frame(content, bg=theme.CARD)
         actions.grid(row=2, column=0, sticky="ew", pady=(12, 10))
         self.btn_start = ttk.Button(
-            actions, text="Запустить", style="Success.TButton", command=self.start_selected
+            actions, text="Запустить", style="Accent.TButton", command=self.start_selected
         )
         self.btn_stop = ttk.Button(
             actions, text="Остановить", style="Secondary.TButton", command=self.stop_selected
@@ -437,27 +383,22 @@ class MainWindow:
             actions, text="Перезапустить", style="Secondary.TButton", command=self.restart_selected
         )
         self.btn_edit = ttk.Button(
-            actions, text="Изменить", style="Accent.TButton", command=self.edit_selected
+            actions, text="Изменить", style="Secondary.TButton", command=self.edit_selected
         )
         self.btn_delete = ttk.Button(
-            actions, text="Удалить", style="Danger.TButton", command=self.delete_selected
+            actions, text="Удалить", style="Ghost.TButton", command=self.delete_selected
         )
-        self.btn_log = ttk.Button(
-            actions, text="Журнал", style="Ghost.TButton", command=self.open_selected_log
-        )
-        self.btn_folder = ttk.Button(
-            actions, text="Папка файла", style="Ghost.TButton", command=self.reveal_selected_target
-        )
-        for button in (
+        buttons = (
             self.btn_start,
             self.btn_stop,
             self.btn_restart,
             self.btn_edit,
             self.btn_delete,
-            self.btn_log,
-            self.btn_folder,
-        ):
-            button.pack(side="left", padx=(0, 6))
+        )
+        for column, button in enumerate(buttons):
+            button.configure(width=0, padding=(6, 7))
+            button.grid(row=0, column=column, sticky="ew", padx=(0, 4))
+            actions.grid_columnconfigure(column, weight=1)
 
         widgets.separator(content).grid(row=4, column=0, sticky="ew")
 
@@ -476,13 +417,13 @@ class MainWindow:
             ("dependencies", "Зависимости", None),
             ("restart", "Автоперезапуск", None),
             ("log", "Журнал", "Открыть"),
-            ("name", "Имя службы", None),
         ]
         for index, (key, label, button_text) in enumerate(definitions):
             self.detail_rows[key] = DetailRow(grid, index, label, button_text=button_text)
         self.detail_rows["target"].button.configure(command=self.reveal_selected_target)
         self.detail_rows["log"].button.configure(command=self.open_selected_log)
-        self.info_scroll.inner.bind("<Configure>", self._resize_detail_rows)
+        self.info_scroll.bind_wheel_to_children()
+        self.info_scroll.inner.bind("<Configure>", self._resize_detail_rows, add="+")
         self.detail_frame.bind("<Configure>", self._resize_detail_rows)
 
     def _build_statusbar(self) -> None:
@@ -539,6 +480,7 @@ class MainWindow:
         self.root.bind("<Control-N>", lambda _e: self.create_service())
         self.root.bind("<Control-e>", lambda _e: self.edit_selected())
         self.root.bind("<Control-E>", lambda _e: self.edit_selected())
+        self.root.bind("<Control-f>", self._focus_search)
         self.root.bind("<F5>", lambda _e: self.refresh(deep=True))
         self.root.bind("<Control-q>", lambda _e: self.quit_app())
         self.root.bind("<Control-Q>", lambda _e: self.quit_app())
@@ -672,8 +614,11 @@ class MainWindow:
         if select:
             self.selected_name = select
         self._populate()
-        self._update_detail()
-        self._update_counts()
+
+    def _focus_search(self, _event=None) -> str:
+        self.search.entry.focus_set()
+        self.search.entry.selection_range(0, "end")
+        return "break"
 
     def _filtered_rows(self) -> list[scm.ServiceRow]:
         query = self.search.get().casefold()
@@ -709,52 +654,33 @@ class MainWindow:
                         row.display_name,
                         row.name,
                         state_text,
-                        row.start_label or "—",
                     ),
                 )
-            if self.selected_name and self.selected_name in self.row_map:
-                if self.tree.exists(self.selected_name):
-                    self.tree.selection_set(self.selected_name)
-                    self.tree.focus(self.selected_name)
-                    self.tree.see(self.selected_name)
-                else:
-                    self.selected_name = None
-            elif visible:
-                self.selected_name = visible[0].name
+            if not self.selected_name or not self.tree.exists(self.selected_name):
+                self.selected_name = visible[0].name if visible else None
+            if self.selected_name:
                 self.tree.selection_set(self.selected_name)
                 self.tree.focus(self.selected_name)
+                self.tree.see(self.selected_name)
         finally:
             self._populating = False
 
-        total = len(self.rows)
-        shown = len(visible)
-        self.count_label.configure(text=f"Служб: {total}")
+        self._update_counts()
         self.filtered_label.configure(
-            text=f"Показано: {shown}" if shown != total else ""
+            text=f"Показано: {len(visible)}" if len(visible) != len(self.rows) else ""
         )
-        if not total:
+        self.reset_search.pack_forget()
+        if not self.rows:
             self.empty_title.configure(text="Служб пока нет")
-            self.empty_text.configure(
-                text=(
-                    "Создайте первую службу: выберите .exe или другой файл,\n"
-                    "задайте параметры запуска — и приложение будет работать\n"
-                    "в фоне и стартовать вместе с Windows."
-                )
-            )
-            self.empty_button.configure(text="+  Создать первую службу")
+            self.empty_text.configure(text="Нажмите «Создать службу» и выберите программу или скрипт.")
+        elif not visible:
+            self.empty_title.configure(text="Ничего не найдено")
+            self.empty_text.configure(text="Измените запрос или сбросьте поиск.")
+            self.reset_search.pack()
         else:
             self.empty_title.configure(text="Служба не выбрана")
-            self.empty_text.configure(
-                text=(
-                    "Выберите службу в списке слева, чтобы увидеть её состояние,\n"
-                    "запустить, остановить или изменить настройки."
-                )
-            )
-            self.empty_button.configure(text="+  Создать службу")
-        if self.selected_name:
-            self._update_detail()
-        else:
-            self.empty_frame.tkraise()
+            self.empty_text.configure(text="Выберите службу в списке слева.")
+        self._update_detail()
 
     def _update_counts(self) -> None:
         running = sum(
@@ -773,11 +699,12 @@ class MainWindow:
 
     def _on_double_click(self, event) -> None:
         row_id = self.tree.identify_row(event.y)
-        if row_id:
-            self.tree.selection_set(row_id)
-            self.selected_name = row_id
-            self._update_detail()
-            self.edit_selected()
+        if not row_id:
+            return
+        self.tree.selection_set(row_id)
+        self.selected_name = row_id
+        self._update_detail()
+        self.edit_selected()
 
     def _selected_row(self) -> scm.ServiceRow | None:
         if not self.selected_name:
@@ -798,8 +725,9 @@ class MainWindow:
         description = config.description.strip()
         if description:
             self.detail_desc.configure(text=description, fg=theme.MUTED)
+            self.detail_desc.grid()
         else:
-            self.detail_desc.configure(text="Описание не задано.", fg=theme.SUBTLE)
+            self.detail_desc.grid_remove()
 
         kind = self._status_kind(row)
         fg, bg = theme.STATUS_COLORS[kind]
@@ -824,7 +752,7 @@ class MainWindow:
         else:
             self.detail_warning.grid_remove()
 
-        target = config.target or ""
+        target = expand_path(config.target)
         self.detail_rows["target"].set(target or "—", theme.DANGER if target and not Path(target).exists() else None)
         self.detail_rows["arguments"].set(config.arguments.strip() or "—")
         workdir = effective_working_dir(config)
@@ -837,10 +765,9 @@ class MainWindow:
         self.detail_rows["dependencies"].set(", ".join(config.dependencies) or "—")
         self.detail_rows["restart"].set(self._restart_summary(config))
         if config.log_enabled:
-            self.detail_rows["log"].set(config.log_path or paths.default_log_path(row.name))
+            self.detail_rows["log"].set(str(effective_log_path(config)))
         else:
             self.detail_rows["log"].set("Отключён в настройках")
-        self.detail_rows["name"].set(row.name)
 
         self.detail_rows["target"].button.configure(
             state="normal" if target and Path(target).exists() else "disabled"
@@ -850,7 +777,6 @@ class MainWindow:
         )
         self._update_action_buttons(row)
         self._resize_detail_rows()
-        self._update_counts()
 
     def _restart_summary(self, config: ServiceConfig) -> str:
         if not config.auto_restart:
@@ -876,23 +802,17 @@ class MainWindow:
             win32service.SERVICE_STOP_PENDING,
         )
         self.btn_start.configure(
-            state="normal" if can_manage and registered and state == win32service.SERVICE_STOPPED else "disabled"
+            state="normal" if can_manage and registered and not row.missing_config and state == win32service.SERVICE_STOPPED else "disabled"
         )
         self.btn_stop.configure(
             state="normal" if can_manage and registered and (running or pending or state == win32service.SERVICE_PAUSED) else "disabled"
         )
         self.btn_restart.configure(
-            state="normal" if can_manage and registered and not pending else "disabled"
+            state="normal" if can_manage and registered and not row.missing_config and not pending else "disabled"
         )
         self.btn_edit.configure(state="normal" if can_manage else "disabled")
         self.btn_delete.configure(
             state="normal" if can_manage and (registered or row.config is not None) else "disabled"
-        )
-        log_enabled = bool(row.config and row.config.log_enabled)
-        self.btn_log.configure(state="normal" if log_enabled and not self.busy else "disabled")
-        target = row.config.target if row.config else ""
-        self.btn_folder.configure(
-            state="normal" if target and Path(target).exists() and not self.busy else "disabled"
         )
 
     def _resize_detail_rows(self, event=None) -> None:
@@ -900,15 +820,19 @@ class MainWindow:
             return
         width = max(220, self.info_scroll.inner.winfo_width() - 150)
         for detail in self.detail_rows.values():
-            detail.value.configure(wraplength=width)
-        self.detail_desc.configure(wraplength=max(300, self.detail_stack.winfo_width() - 40))
+            extra = detail.button.winfo_reqwidth() + 8 if detail.button else 0
+            detail.value.configure(wraplength=max(120, width - extra))
+        available = max(300, self.detail_stack.winfo_width() - 64)
+        self.detail_desc.configure(wraplength=available)
+        self.detail_warning.configure(wraplength=available)
 
     def _show_context_menu(self, event) -> None:
         row_id = self.tree.identify_row(event.y)
-        if row_id:
-            self.tree.selection_set(row_id)
-            self.selected_name = row_id
-            self._update_detail()
+        if not row_id:
+            return
+        self.tree.selection_set(row_id)
+        self.selected_name = row_id
+        self._update_detail()
         menu = tk.Menu(self.root, tearoff=0)
         menu.add_command(label="Изменить…", command=self.edit_selected)
         menu.add_separator()
@@ -994,7 +918,7 @@ class MainWindow:
         clear_selection: bool,
     ) -> None:
         self._set_busy(False)
-        if clear_selection:
+        if clear_selection and error is None:
             self.selected_name = None
         if error is not None:
             message = winapi.format_error(error)
@@ -1130,7 +1054,7 @@ class MainWindow:
                 f"Служба «{row.display_name}» не зарегистрирована в Windows.\n"
                 "Удалить сохранённые настройки этой службы?"
             )
-        if not messagebox.askyesno(title, question, parent=self.root, icon="warning"):
+        if not messagebox.askyesno(title, question, parent=self.root, icon="warning", default="no"):
             return
 
         def action() -> None:
@@ -1139,11 +1063,10 @@ class MainWindow:
             else:
                 config_store.delete_config(row.name)
 
-        self.selected_name = None
         self._run_operation(
             f"Удаление службы «{row.name}»…",
             action,
-            "Служба удалена.",
+            "Служба удалена." if row.registered else "Настройки удалены.",
             select=None,
             clear_selection=True,
         )
@@ -1153,7 +1076,7 @@ class MainWindow:
         if row is None or row.config is None:
             return
         config = row.config
-        path = config.log_path or paths.default_log_path(row.name)
+        path = str(effective_log_path(config))
         if path and Path(path).is_file():
             try:
                 winapi.open_path(path)
@@ -1174,7 +1097,7 @@ class MainWindow:
         row = self._selected_row()
         if row is None or row.config is None:
             return
-        target = row.config.target
+        target = expand_path(row.config.target)
         if target and Path(target).exists():
             winapi.reveal_path(target)
         else:
@@ -1324,13 +1247,12 @@ class MainWindow:
             if not row.registered:
                 continue
             new_state = states.get(row.name)
-            if new_state is None:
+            if new_state is None or new_state == row.state:
                 continue
-            if new_state != row.state:
-                if row.state == win32service.SERVICE_RUNNING and new_state == win32service.SERVICE_STOPPED:
-                    need_deep = True
-                row.state = new_state
-                changed = True
+            if new_state == win32service.SERVICE_STOPPED:
+                need_deep = True
+            row.state = new_state
+            changed = True
             if self.tree.exists(row.name):
                 kind = self._status_kind(row)
                 state_text = row.state_label + (" (сбой)" if kind == "error" else "")
@@ -1341,10 +1263,11 @@ class MainWindow:
                         row.display_name,
                         row.name,
                         state_text,
-                        row.start_label or "—",
                     ),
                 )
-        if changed:
+        if changed and self.search.get():
+            self._populate()
+        elif changed:
             self._update_counts()
             row = self._selected_row()
             if row is not None:

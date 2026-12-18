@@ -215,6 +215,12 @@ def _registry_image_path(name: str) -> str:
         return ""
 
 
+def _require_managed(hs) -> None:
+    image_path = win32service.QueryServiceConfig(hs)[3]
+    if not paths.is_our_image_path(image_path):
+        raise RuntimeError("Эта служба Windows не принадлежит приложению. Проверьте имя службы.")
+
+
 def query_details(name: str) -> ServiceDetails:
     details = ServiceDetails(name=name)
     hscm = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_CONNECT)
@@ -332,17 +338,17 @@ def list_services() -> list[ServiceRow]:
     finally:
         _close(hscm)
 
-    configs = config_store.load_all()
+    configs = {key.casefold(): cfg for key, cfg in config_store.load_all().items()}
     rows: list[ServiceRow] = []
 
     for name, (scm_display, status) in registered.items():
-        config = configs.pop(name, None)
-        missing_config = False
-        if config is None:
-            image_path = _registry_image_path(name)
-            if not paths.is_our_image_path(image_path):
-                continue
-            missing_config = True
+        if not paths.is_our_image_path(_registry_image_path(name)):
+            continue
+        config = configs.pop(name.casefold(), None)
+        missing_config = config is None
+        if config is not None:
+            config.name = name
+        else:
             config = ServiceConfig(name=name, display_name=scm_display or name)
             config.ensure_log_path()
         try:
@@ -364,7 +370,8 @@ def list_services() -> list[ServiceRow]:
             )
         )
 
-    for name, config in configs.items():
+    for config in configs.values():
+        name = config.name
         rows.append(
             ServiceRow(
                 name=name,
@@ -389,6 +396,8 @@ def load_effective_config(name: str) -> ServiceConfig:
         config.description = details.description
         config.ensure_log_path()
         apply_config_from_details(config, details)
+        return config
+    if not paths.is_our_image_path(_registry_image_path(name)):
         return config
     try:
         details = query_details(name)
@@ -571,6 +580,7 @@ def update_service(
                 return create_service(config, password)
             raise RuntimeError(winapi.format_error(exc, "Не удалось открыть службу")) from exc
 
+        _require_managed(hs)
         try:
             win32service.ChangeServiceConfig(
                 hs,
@@ -626,6 +636,7 @@ def delete_service(name: str, stop_if_running: bool = True) -> None:
                 return
             raise RuntimeError(winapi.format_error(exc, "Не удалось открыть службу")) from exc
 
+        _require_managed(hs)
         try:
             status = win32service.QueryServiceStatus(hs)
             if status[1] in (
@@ -683,8 +694,9 @@ def stop_service(name: str, timeout: float = 30) -> None:
         hs = _open_service(
             hscm,
             name,
-            win32service.SERVICE_STOP | win32service.SERVICE_QUERY_STATUS,
+            win32service.SERVICE_STOP | win32service.SERVICE_QUERY_STATUS | win32service.SERVICE_QUERY_CONFIG,
         )
+        _require_managed(hs)
         status = win32service.QueryServiceStatus(hs)
         if status[1] == win32service.SERVICE_STOPPED:
             return
@@ -708,19 +720,19 @@ def start_service(name: str, timeout: float = 25) -> None:
             name,
             win32service.SERVICE_START
             | win32service.SERVICE_QUERY_STATUS
-            | win32service.SERVICE_STOP,
+            | win32service.SERVICE_QUERY_CONFIG,
         )
+        _require_managed(hs)
         status = win32service.QueryServiceStatus(hs)
         if status[1] == win32service.SERVICE_RUNNING:
             return
         if status[1] == win32service.SERVICE_STOP_PENDING:
-            _wait_state(hs, win32service.SERVICE_STOPPED, 30)
+            _wait_state(hs, win32service.SERVICE_STOPPED, timeout)
         try:
             win32service.StartService(hs, None)
         except pywintypes.error as exc:
-            if exc.winerror == ERROR_SERVICE_ALREADY_RUNNING:
-                return
-            raise RuntimeError(winapi.format_error(exc, "Не удалось запустить службу")) from exc
+            if exc.winerror != ERROR_SERVICE_ALREADY_RUNNING:
+                raise RuntimeError(winapi.format_error(exc, "Не удалось запустить службу")) from exc
 
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -755,6 +767,7 @@ def _wait_state(hs, desired: int, timeout: float) -> None:
         if win32service.QueryServiceStatus(hs)[1] == desired:
             return
         time.sleep(0.25)
+    raise RuntimeError(f"Служба не остановилась за {timeout:g} с.")
 
 
 def restart_service(name: str, timeout: float = 30) -> None:
@@ -766,4 +779,4 @@ def restart_service(name: str, timeout: float = 30) -> None:
         win32service.SERVICE_PAUSED,
     ):
         stop_service(name, timeout=timeout)
-    start_service(name)
+    start_service(name, timeout=timeout)

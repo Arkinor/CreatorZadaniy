@@ -47,8 +47,6 @@ echo [1/6] Python: %PYTHON%
 if errorlevel 1 goto :failed
 
 echo [2/6] Installing build and runtime dependencies ...
-"%PYTHON%" -m pip install --disable-pip-version-check --upgrade pip
-if errorlevel 1 goto :failed
 "%PYTHON%" -m pip install --disable-pip-version-check -r "%ROOT%requirements.txt"
 if errorlevel 1 goto :failed
 
@@ -69,13 +67,9 @@ if errorlevel 1 (
     goto :failed
 )
 
-echo [5/6] Cleaning old build output ...
-if exist "%ROOT%build" rmdir /s /q "%ROOT%build"
-if exist "%ROOT%dist" rmdir /s /q "%ROOT%dist"
-if exist "%ROOT%dist" (
-    echo ERROR: Cannot remove dist. Close running copies of ServiceCreator.exe.
-    goto :failed
-)
+echo [5/6] Running regression tests ...
+"%PYTHON%" -m unittest discover -s tests
+if errorlevel 1 goto :failed
 
 echo [6/6] Building the single-file executable ...
 "%PYTHON%" -m PyInstaller ^
@@ -118,7 +112,7 @@ echo.
 echo BUILD OK
 for %%F in ("%ROOT%dist\ServiceCreator.exe") do echo   %%~fF  (%%~zF bytes)
 echo.
-echo The delivery folder contains only the client executable:
+echo Build output:
 dir /b "%ROOT%dist"
 echo.
 echo Run dist\ServiceCreator.exe as administrator to manage Windows services.

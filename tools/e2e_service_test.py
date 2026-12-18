@@ -148,6 +148,8 @@ def write_target(path: Path, heartbeat: Path) -> None:
 
 def run() -> int:
     print(f"ServiceCreator end-to-end test ({SERVICE_NAME})")
+    if scm.service_exists(SERVICE_NAME) or config_store.config_exists(SERVICE_NAME):
+        raise Failure("Test service name is already in use.")
     print(f"  host: {resolve_host_exe()}")
 
     work = paths.log_dir() / "e2e"
@@ -182,9 +184,6 @@ def run() -> int:
     try:
         print("\n[1/6] Creating the service through service_creator.scm")
         host = resolve_host_exe()
-        if scm.service_exists(SERVICE_NAME):
-            scm.delete_service(SERVICE_NAME, stop_if_running=True)
-        config_store.delete_config(SERVICE_NAME)
         warnings = scm.create_service(config, None)
         created = True
         for warning in warnings:
@@ -238,7 +237,7 @@ def run() -> int:
                 f"restart {index} finished in {elapsed:.1f}s, service RUNNING",
             )
             wait_for(
-                lambda: read_log(log_path).count("Служба запущена.") >= index + 1,
+                lambda expected=index + 1: read_log(log_path).count("Служба запущена.") >= expected,
                 20,
                 f"start #{index + 1} in the log",
             )
@@ -272,7 +271,6 @@ def run() -> int:
                     scm.delete_service(SERVICE_NAME, stop_if_running=True)
             except Exception as exc:  # noqa: BLE001
                 print(f"  WARN cleanup: {exc}")
-        config_store.delete_config(SERVICE_NAME)
 
     shutil.rmtree(work, ignore_errors=True)
     log_path.unlink(missing_ok=True)

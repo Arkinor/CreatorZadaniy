@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import ctypes
 import locale
-import os
 import subprocess
 import threading
 import time
@@ -23,7 +22,7 @@ import win32service
 import win32serviceutil
 
 from . import config_store, paths
-from .launcher import build_command, child_environment, effective_working_dir, expand_path
+from .launcher import build_command, child_environment, effective_log_path, effective_working_dir, expand_path
 from .models import ServiceConfig
 
 _CREATE_NO_WINDOW = 0x08000000
@@ -108,21 +107,13 @@ class ServiceLogger:
         self.enabled = bool(config.log_enabled)
         self.append = bool(config.log_append)
         self.max_bytes = max(0, int(config.log_max_mb)) * 1024 * 1024
-        self.path = self._resolve_path(config)
+        self.path = effective_log_path(config)
         self._lock = threading.RLock()
         self._path_ok = self.enabled
         self._handle = None
         if self.enabled:
             self._prepare_file()
             self._open_file()
-
-    def _resolve_path(self, config: ServiceConfig) -> Path:
-        raw = (config.log_path or "").strip() or paths.default_log_path(self.service_name)
-        path = Path(os.path.expandvars(os.path.expanduser(raw)))
-        if not path.is_absolute():
-            base = Path(effective_working_dir(config) or paths.data_dir())
-            path = base / path
-        return path
 
     def _prepare_file(self) -> None:
         try:
@@ -293,7 +284,8 @@ class TargetRunner:
                         f"{config.restart_window_minutes} мин). Служба останавливается."
                     )
                     break
-                restart_marks.append(now)
+                if config.max_restarts:
+                    restart_marks.append(now)
                 attempts += 1
                 delay = max(0, config.restart_delay)
                 if delay:
@@ -313,6 +305,7 @@ class TargetRunner:
             if self.stop_event.is_set():
                 break
 
+            self._finish_pump()
             code = self.process.returncode if self.process else None
             self.logger.write(f"Процесс завершился с кодом {code}.")
             if not config.auto_restart:
@@ -360,7 +353,6 @@ class TargetRunner:
         self.logger.write(f"Процесс запущен, PID={self.process.pid}")
 
     def _start_pump(self) -> None:
-        self._finish_pump()
         stream = self.process.stdout if self.process else None
         if stream is None or self.logger is None:
             return
@@ -389,14 +381,7 @@ class TargetRunner:
         if thread is None:
             return
         thread.join(timeout)
-        if thread.is_alive():
-            stream = self.process.stdout if self.process else None
-            if stream is not None:
-                try:
-                    stream.close()
-                except (OSError, ValueError):
-                    pass
-            thread.join(1.0)
+        # Only the reader closes its pipe. A descendant can still hold the write end.
         self._pump_thread = None
 
     def _stop_child(self) -> None:

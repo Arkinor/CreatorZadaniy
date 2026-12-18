@@ -90,7 +90,7 @@ def utc_now() -> str:
 def _as_int(value: Any, default: int, minimum: int, maximum: int) -> int:
     try:
         result = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return max(minimum, min(maximum, result))
 
@@ -114,7 +114,7 @@ def validate_service_name(name: str) -> str | None:
             "Имя службы: 1–64 символа, только латинские буквы, цифры, точка, дефис "
             "и подчёркивание; начинаться должно с буквы или цифры."
         )
-    if name.upper() in {"CON", "PRN", "AUX", "NUL"} or name.startswith("_"):
+    if re.fullmatch(r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", name.split(".")[0], re.I):
         return "Это имя зарезервировано системой."
     return None
 

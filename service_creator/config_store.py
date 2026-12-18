@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import tempfile
 from pathlib import Path
 
 from .models import ServiceConfig, utc_now, validate_service_name
@@ -41,13 +42,17 @@ def save_config(config: ServiceConfig) -> Path:
 
     path = config_path(config.name)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".json.tmp")
     payload = json.dumps(config.to_dict(), ensure_ascii=False, indent=2)
-    with open(temporary, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(payload)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temporary, path)
+    fd, filename = tempfile.mkstemp(dir=path.parent)
+    temporary = Path(filename)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
     return path
 
 
@@ -61,6 +66,8 @@ def load_config(name: str) -> ServiceConfig | None:
     try:
         with open(path, "r", encoding="utf-8") as handle:
             data = json.load(handle)
+        if not isinstance(data, dict):
+            raise ValueError("Ожидается объект JSON.")
         config = ServiceConfig.from_dict(data, name=name)
         config.name = name
         return config
@@ -79,7 +86,7 @@ def delete_config(name: str) -> bool:
         return True
     except OSError as exc:
         log.error("Не удалось удалить конфигурацию %s: %s", path, exc)
-        return False
+        raise
 
 
 def load_all() -> dict[str, ServiceConfig]:

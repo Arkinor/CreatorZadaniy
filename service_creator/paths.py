@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -11,7 +12,7 @@ from pathlib import Path
 
 APP_ID = "ServiceCreator"
 APP_NAME = "Создатель служб"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 HOST_ARG = "--svc-host"
 HOST_PREFIX = "ServiceCreatorHost_"
 
@@ -133,12 +134,12 @@ def host_image_path() -> str:
 
 
 def is_our_image_path(image_path: str) -> bool:
-    if not image_path:
-        return False
-    lowered = image_path.lower()
-    if HOST_ARG not in lowered:
-        return False
-    return HOST_PREFIX.lower() in lowered or "main.py" in lowered or "servicecreator" in lowered
+    command = image_path.strip().casefold()
+    host = re.escape(str(host_dir() / HOST_PREFIX).casefold())
+    if re.fullmatch(rf'"{host}[0-9a-f]{{12}}\.exe"\s+{HOST_ARG}', command):
+        return True
+    script = re.escape(str(Path(__file__).resolve().parents[1] / "main.py").casefold())
+    return bool(re.fullmatch(rf'"[^"]*\\pythonw?\.exe"\s+"{script}"\s+{HOST_ARG}', command))
 
 
 def grant_everyone_read(path: Path) -> None:

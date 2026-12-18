@@ -198,11 +198,11 @@ class ServiceEditor(tk.Toplevel):
         self._scroll_frames: list[widgets.ScrollFrame] = []
         self._results: queue.Queue = queue.Queue()
 
-        self.title("Изменить службу" if self.is_edit else "Новая служба")
+        self.title(f"Изменить службу · {config.name}" if self.is_edit else "Новая служба")
         self.configure(bg=theme.BG)
         self.transient(parent)
         self.resizable(True, True)
-        self.minsize(940, 680)
+        self.minsize(900, 560)
         self._icon = theme.icon_photo(self, 32)
         try:
             self.iconphoto(False, self._icon)
@@ -217,6 +217,7 @@ class ServiceEditor(tk.Toplevel):
         self._sync_all()
         self._update_preview()
 
+        self._initial_values = self._collect(False).to_dict()
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
         self.bind("<Escape>", lambda _event: self._on_cancel())
         self.bind("<Control-s>", lambda _event: self._save())
@@ -263,7 +264,6 @@ class ServiceEditor(tk.Toplevel):
         self.start_after_var = tk.BooleanVar(value=not self.is_edit)
 
     def _build(self) -> None:
-        self._build_header()
         self._build_footer()
         self.notebook = ttk.Notebook(self)
         self.notebook.pack(fill="both", expand=True, padx=14, pady=(4, 8))
@@ -271,44 +271,6 @@ class ServiceEditor(tk.Toplevel):
         self._build_startup_tab()
         self._build_recovery_tab()
         self._build_log_tab()
-
-    def _build_header(self) -> None:
-        header = tk.Frame(self, bg=theme.CARD, highlightthickness=1, highlightbackground=theme.BORDER)
-        header.pack(fill="x")
-        inner = tk.Frame(header, bg=theme.CARD)
-        inner.pack(fill="x", padx=18, pady=12)
-
-        tk.Label(inner, image=self._icon, bg=theme.CARD).pack(side="left", padx=(0, 12))
-        block = tk.Frame(inner, bg=theme.CARD)
-        block.pack(side="left", fill="y")
-        tk.Label(
-            block,
-            text="Изменить службу" if self.is_edit else "Новая служба",
-            bg=theme.CARD,
-            fg=theme.TEXT,
-            font=(theme.FONT_FAMILY, 15, "bold"),
-            anchor="w",
-        ).pack(anchor="w")
-        self.header_hint = tk.Label(
-            block,
-            text="Настройки запуска приложения как службы Windows",
-            bg=theme.CARD,
-            fg=theme.MUTED,
-            font=(theme.FONT_FAMILY, 9),
-            anchor="w",
-        )
-        self.header_hint.pack(anchor="w")
-
-        if not winapi.is_admin():
-            tk.Label(
-                inner,
-                text="Без прав администратора сохранение недоступно",
-                bg=theme.DANGER_BG,
-                fg=theme.DANGER,
-                font=(theme.FONT_FAMILY, 9, "bold"),
-                padx=10,
-                pady=4,
-            ).pack(side="right", pady=8)
 
     def _add_tab(self, title: str) -> tuple[tk.Frame, widgets.ScrollFrame]:
         page = tk.Frame(self.notebook, bg=theme.CARD)
@@ -324,7 +286,7 @@ class ServiceEditor(tk.Toplevel):
         body, scroll = self._add_tab("Главное")
         form = _Form(body)
 
-        form.section("Основное", "Название службы в Windows и её описание.")
+        form.section("Основное")
         holder = form.field("Отображаемое имя")
         self.display_entry = ttk.Entry(holder, textvariable=self.display_var)
         self.display_entry.grid(row=0, column=0, sticky="ew")
@@ -344,7 +306,7 @@ class ServiceEditor(tk.Toplevel):
         self.description_text = widgets.make_text(holder, height=3)
         self.description_text.grid(row=0, column=0, sticky="ew")
 
-        form.section("Что запускать", "Файл, аргументы и способ запуска.")
+        form.section("Что запускать")
         holder = form.field("Файл программы")
         self.target_entry = ttk.Entry(holder, textvariable=self.target_var)
         self.target_entry.grid(row=0, column=0, sticky="ew")
@@ -450,7 +412,7 @@ class ServiceEditor(tk.Toplevel):
         body, scroll = self._add_tab("Запуск")
         form = _Form(body)
 
-        form.section("Тип запуска", "Когда Windows должна запускать службу.")
+        form.section("Тип запуска")
         holder = form.field("Тип запуска")
         self.start_combo = ttk.Combobox(
             holder,
@@ -526,7 +488,7 @@ class ServiceEditor(tk.Toplevel):
         self.check_right_button.grid(row=0, column=1, padx=(8, 0))
         _compact(holder)
 
-        form.section("Зависимости и приоритет", "Необязательные дополнительные параметры.")
+        form.section("Зависимости и приоритет")
         holder = form.field(
             "Зависимости",
             hint="Имена служб через запятую, например: Tcpip, Dnscache, LanmanWorkstation.",
@@ -665,7 +627,7 @@ class ServiceEditor(tk.Toplevel):
         )
         self.reboot_note.grid_remove()
 
-        form.section("Остановка", "Как служба завершает дочерний процесс.")
+        form.section("Остановка")
         holder = form.field(
             "Таймаут остановки",
             hint="Сколько ждать завершения после запроса остановки, прежде чем завершить принудительно.",
@@ -1410,7 +1372,7 @@ class ServiceEditor(tk.Toplevel):
             current = self._collect(False)
         except Exception:
             return True
-        return current.to_dict() != self.original.to_dict()
+        return current.to_dict() != self._initial_values
 
     def _close_dialog(self) -> None:
         self._alive = False

@@ -1,4 +1,4 @@
-"""Generate the application icon used by the build.
+r"""Generate the application icon used by the build.
 
 Run from the repository root:
     python tools\make_icon.py

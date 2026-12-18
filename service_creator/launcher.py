@@ -8,6 +8,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import paths
 from .models import (
     LAUNCHER_AUTO,
     LAUNCHER_CSCRIPT,
@@ -44,16 +45,6 @@ def expand_path(value: str) -> str:
     if not text:
         return ""
     return os.path.expandvars(os.path.expanduser(text))
-
-
-def _with_args(executable: str, target: str, arguments: str, flags: str = "") -> str:
-    parts = [quote(executable)]
-    if flags:
-        parts.append(flags)
-    parts.append(quote(target))
-    if arguments.strip():
-        parts.append(arguments.strip())
-    return " ".join(parts)
 
 
 def _system32(name: str) -> str:
@@ -111,7 +102,7 @@ def detect_launcher(target: str) -> str:
 
 def effective_launcher(config: ServiceConfig) -> str:
     if config.launcher == LAUNCHER_AUTO:
-        return detect_launcher(config.target)
+        return detect_launcher(expand_path(config.target))
     return config.launcher
 
 
@@ -186,7 +177,7 @@ def build_command(config: ServiceConfig) -> CommandSpec:
         return CommandSpec(command=command, warning=warning, launcher=launcher)
 
     if launcher == LAUNCHER_CUSTOM:
-        interpreter = config.interpreter.strip()
+        interpreter = expand_path(config.interpreter)
         if not interpreter:
             return CommandSpec(error="Укажите путь к интерпретатору.", launcher=launcher)
         if not Path(interpreter).is_file():
@@ -207,6 +198,13 @@ def effective_working_dir(config: ServiceConfig) -> str:
         return value
     target = Path(expand_path(config.target))
     return str(target.parent) if target.name else ""
+
+
+def effective_log_path(config: ServiceConfig) -> Path:
+    path = Path(expand_path(config.log_path) or paths.default_log_path(config.name))
+    if path.is_absolute():
+        return path
+    return Path(effective_working_dir(config) or paths.data_dir()) / path
 
 
 def child_environment(config: ServiceConfig) -> dict[str, str]:
@@ -237,14 +235,14 @@ def test_command(config: ServiceConfig, timeout: float = 5.0) -> tuple[bool, str
             stderr=subprocess.STDOUT,
             creationflags=_CREATE_NO_WINDOW,
         )
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         return False, f"Не удалось запустить: {exc}"
     try:
         output, _ = process.communicate(timeout=timeout)
         text = (output or b"").decode("utf-8", errors="replace").strip()
         if process.returncode == 0:
             return True, text or "Процесс завершился с кодом 0."
-        return True, (text + f"\n\nКод завершения: {process.returncode}").strip()
+        return False, (text + f"\n\nКод завершения: {process.returncode}").strip()
     except subprocess.TimeoutExpired:
         process.kill()
         try:

@@ -206,6 +206,8 @@ def center_window(window: tk.Toplevel | tk.Tk, parent: tk.Misc | None, width: in
     window.update_idletasks()
     screen_w = window.winfo_screenwidth()
     screen_h = window.winfo_screenheight()
+    width = min(width, screen_w - 32)
+    height = min(height, screen_h - 100)
     if parent is not None and parent.winfo_viewable():
         px, py = parent.winfo_rootx(), parent.winfo_rooty()
         pw, ph = parent.winfo_width(), parent.winfo_height()
